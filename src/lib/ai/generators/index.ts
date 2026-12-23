@@ -134,6 +134,9 @@ type BuildPromptExtra = {
   // Pitch Perfect Express only — the presentation's intake brief (the room, the goal, the offer,
   // the time available). The Speaker Kit gets the brief its source presentation was built from.
   expressBrief?: ExpressBrief | null;
+  // VSL Script only — how the video ends: reveal the price, or a no-price book-a-call /
+  // application close (see lib/vslClose.ts). Ignored by every other generator.
+  vslCloseStyle?: string;
 };
 
 export interface AssetGenerator {

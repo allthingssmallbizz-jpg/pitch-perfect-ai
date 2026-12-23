@@ -78,6 +78,7 @@ import TextEditPanel from "./TextEditPanel";
 import SlidePreview from "./SlidePreview";
 import { SLIDE_MEDIA_ASSET_TYPES } from "@/lib/ai/generators/slideMedia";
 import type { SlideImageChoice } from "@/lib/presenterPhotos";
+import { VSL_CLOSE_STYLES, defaultVslCloseStyle, type VslCloseStyle } from "@/lib/vslClose";
 
 // moduleIdentifier: which module this generation was built for (course_module_slides/quiz/
 // workbook only, from the persisted column — see 0039_course_completed.sql). Null for
@@ -514,6 +515,9 @@ export default function GenerateClient({
   // the offer a day earlier (Day 4 of a 5-day challenge) without it being the hard close, or skip
   // the pitch on the final day's deck entirely because they're pitching live instead.
   const [includePitch, setIncludePitch] = useState(false);
+  // Agent Vicky only — how the VSL ends. Starts on the no-price close when Discovery says the
+  // funnel is "Book a call"; the member can switch before every generation (see lib/vslClose.ts).
+  const [vslCloseStyle, setVslCloseStyle] = useState<VslCloseStyle>(() => defaultVslCloseStyle(projectFunnelType));
   // Longer generators (PPT Outline's 60-90 slides especially) can genuinely take a few minutes —
   // Claude auto-continues in several sequential calls once it hits the per-call output cap. With
   // no feedback beyond a static "Building..." message, a run that's still legitimately working
@@ -1111,6 +1115,7 @@ export default function GenerateClient({
           challengeLength,
           dayIdentifier,
           includePitch,
+          ...(assetType === "vsl_script" ? { vslCloseStyle } : {}),
           skipStrategyReview: skipStrategy,
           ...(assetType === "express_deck" ? { expressBrief } : {}),
         }),
@@ -1626,6 +1631,39 @@ This is a slide-by-slide outline. Every slide below has two labeled parts:
             ))}
           </select>
         </div>
+      )}
+      {assetType === "vsl_script" && (
+        <fieldset className="mb-3 max-w-2xl" disabled={loading}>
+          <legend className="mb-1 text-xs font-medium text-muted-foreground">How should this video end?</legend>
+          <div className="grid gap-2 sm:grid-cols-3">
+            {VSL_CLOSE_STYLES.map((style) => {
+              const selected = vslCloseStyle === style.value;
+              return (
+                <label
+                  key={style.value}
+                  className={`cursor-pointer rounded-lg border p-3 text-sm transition-colors ${
+                    selected ? "border-primary bg-primary/10" : "border-border bg-card hover:border-primary/50"
+                  }`}
+                >
+                  <span className="flex items-start gap-2">
+                    <input
+                      type="radio"
+                      name="vsl-close-style"
+                      value={style.value}
+                      checked={selected}
+                      onChange={() => setVslCloseStyle(style.value)}
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-primary"
+                    />
+                    <span>
+                      <span className="block font-medium">{style.label}</span>
+                      <span className="mt-1 block text-xs text-muted-foreground">{style.hint}</span>
+                    </span>
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        </fieldset>
       )}
       {DAY_SCOPED_ASSET_TYPES.includes(assetType) && (
         <div className="mb-3">

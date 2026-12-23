@@ -102,6 +102,9 @@ const requestSchema = z.object({
   // Pitch Perfect Express only — the presentation's intake brief (validated below with
   // expressBriefSchema). Ignored by every other generator.
   expressBrief: z.unknown().optional(),
+  // VSL Script only — "price", "book_call" or "application" (see lib/vslClose.ts). An unknown
+  // value falls back to the project's default inside buildVslScriptPrompt.
+  vslCloseStyle: z.string().max(40).optional(),
 });
 
 export async function POST(req: NextRequest) {
@@ -120,7 +123,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid request", details: parsed.error.flatten() }, { status: 400 });
   }
 
-  const { projectId, assetType, mode, courseLevel, customNaming, moduleIdentifier, sourceGenerationId, challengeLength, dayIdentifier, includePitch, skipStrategyReview, expressBrief: rawExpressBrief } =
+  const { projectId, assetType, mode, courseLevel, customNaming, moduleIdentifier, sourceGenerationId, challengeLength, dayIdentifier, includePitch, skipStrategyReview, expressBrief: rawExpressBrief, vslCloseStyle } =
     parsed.data as {
       projectId: string;
       assetType: keyof typeof ASSET_GENERATORS;
@@ -134,6 +137,7 @@ export async function POST(req: NextRequest) {
       includePitch?: boolean;
       skipStrategyReview?: boolean;
       expressBrief?: unknown;
+      vslCloseStyle?: string;
     };
 
   tagAiUsage({ feature: `generate:${assetType}`, userId: user.id, projectId });
@@ -478,6 +482,7 @@ export async function POST(req: NextRequest) {
       challengeOutlineFullContent,
       includePitch,
       isFinalDay,
+      vslCloseStyle,
     };
     const blueprintSuffix = strategyBlueprint
       ? `\n${formatStrategyBlueprintBlock(
