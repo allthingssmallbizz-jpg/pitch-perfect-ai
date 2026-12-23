@@ -15,8 +15,9 @@ import {
   estimateTranscriptionCostUsd,
   type TranscriptSegment,
 } from "@/lib/video/transcription";
-import { generateAsset, type ImageInput } from "@/lib/ai/anthropic";
-import { getAnalyzerSystemPrompt } from "@/lib/ai/analyzer";
+import { type ImageInput } from "@/lib/ai/anthropic";
+import { ANALYZER_INCOMPLETE_NOTICE, getAnalyzerSystemPrompt } from "@/lib/ai/analyzer";
+import { runFullAnalysis } from "@/lib/ai/analyzerRun";
 import {
   VIDEO_ANALYZER_CREDIT_COST,
   VIDEO_ANALYZER_MAX_OUTPUT_TOKENS,
@@ -36,6 +37,8 @@ export async function runVideoAnalysisPipeline(params: {
   videoPath: string;
 }): Promise<void> {
   const { generationId, userId, presentationType, videoPath } = params;
+  // The process route allows 300 seconds; the analysis must be written before then.
+  const deadline = Date.now() + 280 * 1000;
   const admin = createAdminClient();
   const workDir = path.join(os.tmpdir(), "video-analysis", generationId);
 
@@ -112,20 +115,29 @@ export async function runVideoAnalysisPipeline(params: {
 
     // 5. Run the analysis itself — same rubric/persona as the text path, vision-enabled.
     const userPrompt = buildVideoAnalyzerUserPrompt(presentationType, transcript, durationSeconds, speakingPaceWpm, images.length);
-    const result = await generateAsset(getAnalyzerSystemPrompt(), userPrompt, VIDEO_ANALYZER_MAX_OUTPUT_TOKENS, images);
+    const result = await runFullAnalysis({
+      system: getAnalyzerSystemPrompt(),
+      userPrompt,
+      maxOutputTokens: VIDEO_ANALYZER_MAX_OUTPUT_TOKENS,
+      images,
+      deadline,
+    });
+    // Ran out of room or time before the last section: keep what was written, label it, don't charge.
+    const finalContent = result.complete ? result.content : ANALYZER_INCOMPLETE_NOTICE + result.content;
 
     await updateGeneration({
       status: "complete",
       progress_message: null,
-      content: result.content,
+      content: finalContent,
+      ...(result.complete ? {} : { credits_charged: 0 }),
       model: result.model,
       input_tokens: result.inputTokens,
       output_tokens: result.outputTokens,
       cost_usd: result.costUsd + transcriptionCostUsd,
     });
 
-    await recordGenerationVersion(generationId, userId, result.content, "generate", "Generated video analysis");
-    await decrementCredits(userId, VIDEO_ANALYZER_CREDIT_COST);
+    await recordGenerationVersion(generationId, userId, finalContent, "generate", "Generated video analysis");
+    if (result.complete) await decrementCredits(userId, VIDEO_ANALYZER_CREDIT_COST);
   } catch (err) {
     const message = err instanceof Error ? err.message : "Video analysis failed";
     await updateGeneration({ status: "failed", progress_message: null, error: message });

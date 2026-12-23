@@ -2,8 +2,13 @@ import type { PresentationType } from "@/types/database";
 import { AGENTS } from "@/lib/agents/config";
 
 export const ANALYZER_CREDIT_COST = 8;
-export const ANALYZER_MAX_OUTPUT_TOKENS = 8000;
-export const ANALYZER_MAX_INPUT_CHARS = 40000;
+// The full 19-section report runs long, and the model's own thinking is spent out of this same
+// allowance — at 8,000 a long deck's report was cut off around section 15 (the scores) and saved
+// as if it were finished. Anything that still doesn't fit is picked up by a continuation (see
+// lib/ai/analyzerRun.ts).
+export const ANALYZER_MAX_OUTPUT_TOKENS = 16000;
+// Matches Score My Webinar: an 80-90 slide deck with speaker notes easily passes 40,000 characters.
+export const ANALYZER_MAX_INPUT_CHARS = 120000;
 
 export const PRESENTATION_TYPE_LABELS: Record<PresentationType, string> = {
   webinar: "Webinar script",
@@ -356,3 +361,15 @@ ${content}
 export function getAnalyzerSystemPrompt(): string {
   return `${AGENTS.presentation_analysis.personaInstructions}\n\n${ANALYZER_SYSTEM_PROMPT}`;
 }
+
+// Annie must cover every section, and the last one (19. Final Assessment) is how the app tells a
+// finished report from one that ran out of room partway through.
+export const ANALYZER_COMPLETENESS_INSTRUCTION =
+  "Cover all 19 sections of the rubric, in order, each under its own numbered heading — read the whole presentation to the very end first (the offer, price, guarantee, urgency and close usually live in the final third). Keep each section tight so the whole report fits, and always finish with the heading \"19. Final Assessment\".";
+
+export function analysisLooksComplete(content: string): boolean {
+  return /final assessment/i.test(content);
+}
+
+export const ANALYZER_INCOMPLETE_NOTICE =
+  "> ⚠️ **Annie ran out of time before finishing this report.** The sections below are real, but the later ones are missing, so don't treat any score here as final. You were not charged for this run — please run the analysis again.\n\n";

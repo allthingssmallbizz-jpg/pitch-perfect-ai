@@ -222,7 +222,11 @@ export async function generateCompleteAsset(
   isIncomplete?: (content: string) => boolean,
   continuationHint?: string,
   signal?: AbortSignal,
-  effort?: GenerateEffort
+  effort?: GenerateEffort,
+  // Epoch ms after which no further continuation is started (the caller's time budget is nearly
+  // spent). If `signal` aborts during a continuation, the text gathered so far is returned rather
+  // than thrown away; either way stopReason stays "max_tokens" so the caller knows it's unfinished.
+  stopContinuingAt?: number
 ): Promise<GenerateResult> {
   const first = await generateAsset(systemPrompt, userPrompt, maxOutputTokens, images, signal, effort);
 
@@ -254,8 +258,11 @@ export async function generateCompleteAsset(
 
   let continuations = 0;
   while (needsMore() && continuations < maxContinuations) {
+    if (stopContinuingAt && Date.now() > stopContinuingAt) break;
     continuations++;
-    const message = await createMessage(anthropic, {
+    let message: Anthropic.Message;
+    try {
+      message = await createMessage(anthropic, {
       model: DEFAULT_MODEL,
       max_tokens: maxOutputTokens,
       system: systemParam(systemPrompt),
@@ -275,6 +282,10 @@ export async function generateCompleteAsset(
       ],
       ...(effort ? { output_config: { effort } } : {}),
     }, signal);
+    } catch (err) {
+      if (signal?.aborted && combinedContent.trim()) break;
+      throw err;
+    }
 
     const continuationText = message.content
       .filter((block): block is Anthropic.TextBlock => block.type === "text")

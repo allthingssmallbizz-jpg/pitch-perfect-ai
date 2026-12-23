@@ -31,7 +31,8 @@ export const VIDEO_CHUNK_SECONDS = 15 * 60;
 export const VIDEO_MAX_FRAMES = 8;
 
 // A long transcript needs more room to quote/reference than the paste-text path.
-export const VIDEO_ANALYZER_MAX_OUTPUT_TOKENS = 8000;
+// Same reasoning as ANALYZER_MAX_OUTPUT_TOKENS: 8,000 cut long reports off partway through.
+export const VIDEO_ANALYZER_MAX_OUTPUT_TOKENS = 16000;
 
 export function computeFrameTimestamps(durationSeconds: number, maxFrames: number = VIDEO_MAX_FRAMES): number[] {
   const count = Math.max(1, Math.min(maxFrames, Math.floor(durationSeconds / 30) || 1));

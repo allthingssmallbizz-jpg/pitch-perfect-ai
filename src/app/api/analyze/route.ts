@@ -3,9 +3,11 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { checkGuardrails, decrementCredits } from "@/lib/credits";
-import { generateAsset } from "@/lib/ai/anthropic";
+import { describeAiError } from "@/lib/ai/anthropic";
+import { runFullAnalysis } from "@/lib/ai/analyzerRun";
 import {
   ANALYZER_CREDIT_COST,
+  ANALYZER_INCOMPLETE_NOTICE,
   ANALYZER_MAX_OUTPUT_TOKENS,
   ANALYZER_MAX_INPUT_CHARS,
   PRESENTATION_TYPE_LABELS,
@@ -16,6 +18,11 @@ import { recordGenerationVersion } from "@/lib/generations";
 import { tagAiUsage } from "@/lib/ai/usageLog";
 
 export const runtime = "nodejs";
+// The full 19-section report (plus a "continue where you left off" if it runs long).
+export const maxDuration = 300;
+
+// Stop before the platform's 300-second limit so a slow run still ends with a clear result.
+const ANALYSIS_BUDGET_MS = 270 * 1000;
 
 const presentationTypes = Object.keys(PRESENTATION_TYPE_LABELS) as [string, ...string[]];
 
@@ -30,6 +37,7 @@ const requestSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
+  const startedAt = Date.now();
   const supabase = await createClient();
   const {
     data: { user },
@@ -90,13 +98,23 @@ export async function POST(req: NextRequest) {
 
   try {
     const userPrompt = buildAnalyzerUserPrompt(presentationType, content);
-    const result = await generateAsset(getAnalyzerSystemPrompt(), userPrompt, ANALYZER_MAX_OUTPUT_TOKENS);
+    const result = await runFullAnalysis({
+      system: getAnalyzerSystemPrompt(),
+      userPrompt,
+      maxOutputTokens: ANALYZER_MAX_OUTPUT_TOKENS,
+      deadline: startedAt + ANALYSIS_BUDGET_MS,
+    });
+    // A report that still ran out of room is kept (so nothing written is lost) but labelled at the
+    // top, and not charged for.
+    const finalContent = result.complete ? result.content : ANALYZER_INCOMPLETE_NOTICE + result.content;
+    const creditsCharged = result.complete ? ANALYZER_CREDIT_COST : 0;
 
     await admin
       .from("generations")
       .update({
         status: "complete",
-        content: result.content,
+        content: finalContent,
+        credits_charged: creditsCharged,
         model: result.model,
         input_tokens: result.inputTokens,
         output_tokens: result.outputTokens,
@@ -104,18 +122,24 @@ export async function POST(req: NextRequest) {
       })
       .eq("id", generationId);
 
-    await recordGenerationVersion(generationId, user.id, result.content, "generate", "Generated analysis");
-    await decrementCredits(user.id, ANALYZER_CREDIT_COST);
+    await recordGenerationVersion(generationId, user.id, finalContent, "generate", "Generated analysis");
+    if (result.complete) await decrementCredits(user.id, ANALYZER_CREDIT_COST);
 
     return NextResponse.json({
       generationId,
-      content: result.content,
-      creditsCharged: ANALYZER_CREDIT_COST,
+      content: finalContent,
+      creditsCharged,
+      complete: result.complete,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Analysis failed";
     await admin.from("generations").update({ status: "failed", error: message }).eq("id", generationId);
+    const timedOut = Date.now() - startedAt >= ANALYSIS_BUDGET_MS - 1000;
+    const reason = timedOut ? "it took longer than allowed and was stopped" : describeAiError(err);
 
-    return NextResponse.json({ error: "Analysis failed. You were not charged credits." }, { status: 502 });
+    return NextResponse.json(
+      { error: `Analysis failed${reason ? ` — ${reason}` : ""}. You were not charged credits.` },
+      { status: 502 }
+    );
   }
 }
